@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Просмотр моделей</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400&family=IBM+Plex+Sans:wght@500;600&display=swap">
 <style>
@@ -28,6 +28,7 @@
   --chip: rgba(40,44,41,.82); --chip-on: #8fb394; --chip-on-fg: #142016; --line: rgba(232,235,229,.14); color-scheme: dark }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
+* { touch-action: manipulation; }   /* без увеличения страницы по двойному тапу (кнопки, ползунок) */
 body { background: var(--bg); color: var(--fg); font: 14px var(--font-ui); overflow: hidden; }
 #stage { position: fixed; inset: 0; background: radial-gradient(120% 90% at 50% 35%, var(--stage), var(--bg)); touch-action: none; }
 #stage canvas { display: block; width: 100%; height: 100%; }
