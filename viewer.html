@@ -58,6 +58,15 @@ input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .info > div { min-width: 0; overflow-wrap: anywhere; }
 .info b { color: var(--fg); font-weight: 600; font-family: var(--font-ui); font-size: 15px; letter-spacing: 0; }
 #status { text-align: right; }
+/* animation strip: shown only when the file carries a clip */
+.anim { display: none; align-items: center; gap: 8px; pointer-events: auto; max-width: 720px; width: 100%; margin: 0 auto;
+  background: var(--chip); border: 1px solid var(--line); border-radius: 16px; padding: 8px 10px;
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+.anim.on { display: flex; }
+.anim button { padding: 8px 9px; min-width: 36px; }
+.anim { gap: 6px; }
+.anim input[type="range"] { flex: 1; min-width: 80px; accent-color: var(--chip-on); height: 28px; }
+#frame { font: 13px var(--font-data); min-width: 54px; text-align: right; color: var(--fg); }
 </style>
 </head>
 <body>
@@ -67,6 +76,18 @@ input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; }
   <div id="status"></div>
 </div>
 <div class="bar">
+  <div class="anim" id="anim">
+    <button id="a-play" aria-label="Играть">▶</button>
+    <button id="a-prev" aria-label="Кадр назад">‹</button>
+    <input id="a-slider" type="range" min="0" max="0" step="1" value="0" aria-label="Кадр">
+    <button id="a-next" aria-label="Кадр вперёд">›</button>
+    <span id="frame">0 / 0</span>
+    <button id="a-speed" aria-label="Скорость">×1</button>
+  </div>
+  <div class="row" id="views" style="display:none">
+    <button id="v-player">С глаз игрока</button>
+    <button id="v-side">Сбоку</button>
+  </div>
   <div class="row">
     <label class="btn primary" for="files">Открыть модель<input id="files" type="file" multiple></label>
     <label class="btn" for="texfile">Текстура<input id="texfile" type="file"></label>
@@ -74,7 +95,7 @@ input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; }
     <button id="b-wire" aria-pressed="false">Сетка</button>
     <button id="b-reset">Сбросить вид</button>
   </div>
-  <div class="hint">FBX, GLB или OBJ; текстуру — вместе с моделью или кнопкой «Текстура»</div>
+  <div class="hint">FBX, GLB или OBJ; текстуру — вместе с моделью или кнопкой «Текстура». Анимация из файла — полоской кадров</div>
 </div>
 
 <script type="importmap">
@@ -105,6 +126,54 @@ scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f86, 1.6));
 const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(6, 10, 8); scene.add(sun);
 
 let current = null; let flat = true; let fit = null; let wire = false;
+
+// floor: a soft disc at the model's lowest point in its first frame, so contacts with the ground read
+const floor = new THREE.Mesh(new THREE.CircleGeometry(1, 64), new THREE.MeshBasicMaterial({ color: 0x7d857b, transparent: true, opacity: 0.35, depthWrite: false }));
+floor.rotation.x = -Math.PI / 2; floor.visible = false; scene.add(floor);
+
+// animation: one clip from the file, shown frame by frame (no blending between frames — blocking stays stepped)
+const anim = { mixer: null, action: null, clip: null, fps: 30, frames: 0, frame: 0, playing: false, speed: 1, t: 0 };
+const animEl = document.getElementById("anim"), slider = document.getElementById("a-slider"), frameEl = document.getElementById("frame");
+const playBtn = document.getElementById("a-play"), speedBtn = document.getElementById("a-speed");
+function clipFps(clip) {      // keys per second of the densest track; FBX from Maya is baked one key per frame
+  let best = 0; clip.tracks.forEach(t => { if (t.times.length > 1) best = Math.max(best, (t.times.length - 1) / (t.times[t.times.length - 1] - t.times[0] || 1)); });
+  return best > 1 ? Math.round(best) : 30;
+}
+function setFrame(f) {
+  if (!anim.action) return;
+  anim.frame = Math.max(0, Math.min(anim.frames - 1, f));
+  anim.action.time = anim.frame / anim.fps; anim.mixer.update(0);
+  slider.value = anim.frame; frameEl.textContent = anim.frame + " / " + (anim.frames - 1);
+}
+function setupAnim(obj) {
+  if (anim.mixer) anim.mixer.stopAllAction();
+  anim.mixer = null; anim.action = null; anim.playing = false; playBtn.textContent = "▶";
+  const clip = (obj.animations || []).find(c => c.duration > 0);
+  animEl.classList.toggle("on", !!clip); document.getElementById("views").style.display = clip ? "flex" : "none";
+  if (!clip) return;
+  anim.clip = clip; anim.fps = clipFps(clip); anim.frames = Math.round(clip.duration * anim.fps) + 1;
+  anim.mixer = new THREE.AnimationMixer(obj); anim.action = anim.mixer.clipAction(clip);
+  anim.action.play(); anim.action.paused = true;
+  slider.max = anim.frames - 1; setFrame(0);
+}
+playBtn.addEventListener("click", () => {
+  if (!anim.action) return;
+  if (!anim.playing && anim.frame >= anim.frames - 1) setFrame(0);
+  anim.playing = !anim.playing; anim.t = anim.frame / anim.fps; playBtn.textContent = anim.playing ? "❚❚" : "▶";
+});
+document.getElementById("a-prev").addEventListener("click", () => { anim.playing = false; playBtn.textContent = "▶"; setFrame(anim.frame - 1); });
+document.getElementById("a-next").addEventListener("click", () => { anim.playing = false; playBtn.textContent = "▶"; setFrame(anim.frame + 1); });
+slider.addEventListener("input", () => { anim.playing = false; playBtn.textContent = "▶"; setFrame(+slider.value); });
+speedBtn.addEventListener("click", () => { anim.speed = anim.speed === 1 ? 0.5 : anim.speed === 0.5 ? 0.25 : 1; speedBtn.textContent = "×" + anim.speed; });
+const clock = new THREE.Clock();
+function tickAnim() {
+  const dt = clock.getDelta();
+  if (!anim.playing || !anim.action) return;
+  anim.t += dt * anim.speed;
+  const f = Math.floor(anim.t * anim.fps);
+  if (f >= anim.frames) { anim.t = 0; setFrame(0); return; }          // по кругу
+  if (f !== anim.frame) setFrame(f);
+}
 
 // wireframe: triangle edges drawn over the shaded model, built once per model and only shown/hidden after.
 // polygonOffset pushes the surface back a little so the lines don't flicker through it
@@ -147,16 +216,41 @@ function applyMat(obj) {
 function show(obj, name, meta) {
   if (current) scene.remove(current);
   current = obj; applyMat(obj); scene.add(obj);
-  const box = new THREE.Box3().setFromObject(obj); const size = box.getSize(new THREE.Vector3()); const c = box.getCenter(new THREE.Vector3());
+  setupAnim(obj); obj.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(obj, true); const size = box.getSize(new THREE.Vector3()); const c = box.getCenter(new THREE.Vector3());
   const r = Math.max(size.length() / 2, 1e-3);
   fit = { target: c.clone(), pos: c.clone().add(new THREE.Vector3(0.75, 0.35, 1).normalize().multiplyScalar(r * 2.6)) };
   camera.near = r / 200; camera.far = r * 50; camera.updateProjectionMatrix();
   controls.minDistance = r * 0.05; controls.maxDistance = r * 10; resetView();
+  floor.visible = !!anim.clip; floor.position.set(c.x, box.min.y, c.z); floor.scale.setScalar(r * 2.2);
+  if (anim.clip) {          // персонаж смотрит вдоль +Z (Maya): «игрок» — спереди чуть сверху, «сбоку» — слева
+    // рамка — по костям во всех кадрах: тело за анимацию уходит с места, в кадр должно влезть всё
+    const bb = new THREE.Box3(), p = new THREE.Vector3();
+    for (let f = 0; f < anim.frames; f += 3) {
+      setFrame(f); obj.updateMatrixWorld(true);
+      obj.traverse(o => { if (o.isBone) bb.expandByPoint(o.getWorldPosition(p)); });
+    }
+    setFrame(0);
+    const bs = bb.getSize(new THREE.Vector3()), bc = bb.getCenter(new THREE.Vector3());
+    const h = Math.max(bs.y, 1e-3) * 1.1, rr = Math.max(bs.length() / 2, 1e-3);
+    floor.position.set(bc.x, bb.min.y, bc.z); floor.scale.setScalar(rr * 1.6);
+    // дистанция — чтобы влезло и по ширине узкого экрана телефона; цель ниже середины — модель выше кнопок
+    const vf = THREE.MathUtils.degToRad(camera.fov) / 2, hf = Math.atan(Math.tan(vf) * Math.min(camera.aspect, 1));
+    const d = rr / Math.tan(Math.min(vf, hf)) * 0.95, eye = new THREE.Vector3(bc.x, bb.min.y + h * 0.15, bc.z);
+    const c2 = bc; box.min.y = bb.min.y;
+    fit.player = { target: eye.clone(), pos: new THREE.Vector3(c2.x, bb.min.y + h * 0.95, c2.z + d) };
+    fit.side = { target: eye.clone(), pos: new THREE.Vector3(c2.x - d, bb.min.y + h * 0.5, c2.z) };
+    camera.far = Math.max(camera.far, d * 20); camera.updateProjectionMatrix(); controls.maxDistance = Math.max(controls.maxDistance, d * 4);
+    fit.pos = fit.player.pos.clone(); fit.target = fit.player.target.clone(); resetView();
+  }
   let tris = 0; obj.traverse(o => { if (o.isMesh) { const g = o.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3; } });
   document.getElementById("name").textContent = name; document.getElementById("meta").textContent = meta;
   statusEl.textContent = Math.round(tris).toLocaleString("ru-RU") + " треуг.";
 }
 function resetView() { if (!fit) return; camera.position.copy(fit.pos); controls.target.copy(fit.target); controls.update(); }
+function viewFrom(v) { if (!fit || !fit[v]) return; camera.position.copy(fit[v].pos); controls.target.copy(fit[v].target); controls.update(); }
+document.getElementById("v-player").addEventListener("click", () => viewFrom("player"));
+document.getElementById("v-side").addEventListener("click", () => viewFrom("side"));
 
 // the chosen files: a model plus any textures; the model's texture paths resolve to them by file name
 async function openFiles(list) {
@@ -212,9 +306,12 @@ const wireBtn = document.getElementById("b-wire");
 wireBtn.addEventListener("click", () => { wire = !wire; wireBtn.setAttribute("aria-pressed", String(wire)); if (current) applyWire(current); });
 document.getElementById("b-reset").addEventListener("click", resetView);
 
+const src = new URLSearchParams(location.search).get("src");
+if (src) fetch(src).then(r => r.blob()).then(b => openFiles([new File([b], src.split("/").pop())])).catch(e => statusEl.textContent = "не открылось: " + e);
+
 function resize() { const w = stage.clientWidth, h = stage.clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
 addEventListener("resize", resize); resize();
-renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+renderer.setAnimationLoop(() => { tickAnim(); controls.update(); renderer.render(scene, camera); });
 </script>
 </body>
 </html>
